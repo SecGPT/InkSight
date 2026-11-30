@@ -1,0 +1,33 @@
+# 会意 InkSight 容器化部署（骨架，按实际环境调整镜像仓库/资源限制）
+# 用法: docker compose -f deploy/docker-compose.yml up -d --build
+services:
+  server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: inksight-server:local
+    container_name: inksight-server
+    command: ["/app/bin/inksight-server", "-config", "configs/config.json"]
+    environment:
+      - GODEBUG=madvdontneed=1   # Go 堆归还口径
+      # - GOMEMLIMIT=4GiB        # 可选：Go 堆软上限（建议物理内存 60~70%）
+    ports:
+      - "8006:8006"   # 后端 API（版本探活 /v1/inksight/version）
+    volumes:
+      - ../models:/app/models:ro     # 模型（宿主 models/download_models.sh 下载后挂载）
+      - ../libs:/app/libs:ro         # onnxruntime 运行库
+      - inksight-cache:/app/.cache   # 运行时数据（日志/SQLite/存储）
+    restart: unless-stopped
+
+  web:
+    image: inksight-server:local
+    container_name: inksight-web
+    depends_on:
+      - server
+    command: ["/app/bin/inksight-web", "-config", "configs/config.json"]
+    ports:
+      - "8007:8007"   # 前端页面
+    restart: unless-stopped
+
+volumes:
+  inksight-cache:

@@ -1,0 +1,26 @@
+# 构建产物（统一部署树 + 发布档）
+build/
+.pack/
+dist/
+
+# 二进制（历史根目录产物）
+inksight_server
+inksight_web
+*.exe
+
+# 前端 Node 工程
+frontend/node_modules/
+frontend/dist/
+
+# 本地运行时（make start 的日志/数据/存储）
+.cache/
+
+# 模型（脚本下载；README 与脚本保留）
+models/*
+!models/README.md
+!models/download_models.sh
+
+# 运行库（脚本下载；README 与脚本保留）
+libs/*
+!libs/README.md
+!libs/download_libs.sh
