@@ -47,7 +47,7 @@
 make models        # 下载模型与 onnxruntime 运行库（models/ 与 libs/）
 make start         # 编译后端 + 构建前端（Node 18+ 仅构建时需要）并启动 :8006 / :8007
 make stop          # 停止服务（运行时日志/数据落 .cache/）
-make pack 1.0.0    # 打全平台统一部署包 → .pack/inksight-1.0.0.tar.gz
+make pack 1.0.0    # 全平台打包，每平台独立压缩包 → .pack/inksight-1.0.0-<平台>.tar.gz
 ```
 
 浏览器打开 http://localhost:8007。详细步骤与 Windows 部署见 [03.快速上手](docs/03.快速上手.md) / [04.构建与部署](docs/04.构建与部署.md)。
@@ -70,7 +70,7 @@ make build                 # 构建本机后端 → build/bin/inksight-{server,w
 make inksight [os] [arch]  # 构建指定平台后端二进制（省略=当前平台）
 make start / make stop     # 本机一键起停前后端（运行时日志/数据统一 .cache/）
 make all                   # 后端 + 前端构建并汇编完整构建树 build/
-make pack 1.0.0            # 全平台部署包 .pack/inksight-1.0.0.tar.gz
+make pack 1.0.0            # 每平台独立部署包 .pack/inksight-1.0.0-<平台>.tar.gz
 make build-all PLATFORMS="linux-amd64 windows-amd64"  # 按需交叉编译
 ```
 

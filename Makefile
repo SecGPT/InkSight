@@ -20,7 +20,7 @@ COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 BRANCH ?= $(shell git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)
 BTIME  ?= $(shell TZ=Asia/Shanghai date +%Y-%m-%dT%H:%M:%S%:z)
 
-LDFLAGS ?= -s -w \
+LDFLAGS ?= -s -w -buildid= \
   -X inksight/backend/pkg/version.Version=$(VERSION) \
   -X inksight/backend/pkg/version.Commit=$(COMMIT) \
   -X inksight/backend/pkg/version.Branch=$(BRANCH) \
@@ -51,15 +51,24 @@ T_EXT  := $(if $(filter windows,$(T_OS)),.exe)
 HOST_EXT := $(if $(filter windows,$(HOST_OS)),.exe)
 PACK_VERSION := $(or $(word 1,$(ARGS)),$(VERSION))
 
-# 交叉 C 编译器：本机不需要；CC 可覆盖平台默认值
+# 交叉 C 编译器：本机不需要。优先级：CC（全局）> USE_ZIG=1（zig cc 交叉，linux/windows/darwin）> CC_<os>_<arch>（默认可覆盖）
 CC_linux_amd64   ?= x86_64-linux-gnu-gcc
 CC_linux_arm64   ?= aarch64-linux-gnu-gcc
 CC_windows_amd64 ?= x86_64-w64-mingw32-gcc
 CC_windows_arm64 ?= aarch64-w64-mingw32-gcc
 CC_darwin_amd64  ?= o64-clang
 CC_darwin_arm64  ?= oa64-clang
+ZIG      ?= zig
+ZIG_DARWIN ?= zig-0.11
+# USE_ZIG=1：linux/windows 用 zig cc（0.12+ 可）；darwin 经 scripts/darwin-zig-cc.sh 走
+# zig 0.10/0.11（lld macho，ZIG_DARWIN= 指定二进制）+ scripts/darwin-stubs tbd 桩——
+# zig 0.12+ 自研 macho 链接器无法链接 Go 对象（covctrs），darwin 构建为实验性（无真机冒烟）
+ZIG_TARGET_linux-amd64   = x86_64-linux-gnu
+ZIG_TARGET_linux-arm64   = aarch64-linux-gnu
+ZIG_TARGET_windows-amd64 = x86_64-windows-gnu
+ZIG_TARGET_windows-arm64 = aarch64-windows-gnu
 CC_USER := $(if $(filter command line environment,$(origin CC)),$(CC))
-CROSS_CC = $(if $(filter $(HOST),$(T_PLAT)),,$(or $(CC_USER),$(CC_$(T_OS)_$(T_ARCH))))
+CROSS_CC = $(if $(filter $(HOST),$(T_PLAT)),,$(if $(CC_USER),$(CC_USER),$(if $(filter 1 true,$(USE_ZIG)),$(if $(filter darwin,$(T_OS)),$(CURDIR)/scripts/darwin-zig-cc.sh,$(ZIG) cc -target $(ZIG_TARGET_$(T_PLAT))),$(CC_$(T_OS)_$(T_ARCH)))))
 
 .PHONY: $(COMMANDS) _build assemble
 .DELETE_ON_ERROR:
@@ -70,14 +79,19 @@ build inksight: _build
 _build:
 	@set -e; cc='$(CROSS_CC)'; \
 	 if [ -n "$$cc" ] && ! command -v "$${cc%% *}" >/dev/null 2>&1; then \
-	   echo "❌ 缺少 C 交叉编译器 $$cc（cgo 需要）；请安装或用 CC=<编译器> 指定"; exit 1; \
+	 echo "❌ 缺少 C 交叉编译器 $$cc（cgo 需要）；可 CC=<编译器> / CC_$(T_OS)_$(T_ARCH)=<编译器> 指定，或 USE_ZIG=1 用 zig 交叉（linux/windows/darwin）"; exit 1; \
 	 fi; \
 	 echo "==> 拉取 Go 依赖"; $(GO) mod download; \
 	 echo "==> 编译 $(APP) $(T_PLAT)（v$(VERSION)）"; \
 	 mkdir -p $(BUILD)/bin; \
 	 if [ -n "$$cc" ]; then export CC="$$cc"; fi; \
+	 if [ "$(T_OS)" = darwin ]; then \
+	   export ZIG_DARWIN="$(ZIG_DARWIN)"; \
+	   export CGO_LDFLAGS="-Wl,-undefined,dynamic_lookup -F$(CURDIR)/scripts/darwin-stubs -L$(CURDIR)/scripts/darwin-stubs"; fi; \
 	 gobuild() { CGO_ENABLED=1 GOOS=$(T_OS) GOARCH=$(T_ARCH) \
-	   $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o "$$1" "$$2"; }; \
+	   $(GO) build -trimpath -buildvcs=false -ldflags '$(LDFLAGS)' -o "$$1" "$$2"; \
+	   if [ "$(T_OS)" = linux ] && command -v objcopy >/dev/null 2>&1; then \
+	     objcopy --remove-section .comment "$$1" 2>/dev/null || true; fi; }; \
 	 gobuild $(BUILD)/bin/$(APP)-server-$(T_PLAT)$(T_EXT) ./backend/cmd/inksight-server; \
 	 gobuild $(BUILD)/bin/$(APP)-web-$(T_PLAT)$(T_EXT) ./backend/cmd/inksight-web; \
 	 if ls libs/$(T_PLAT)/* >/dev/null 2>&1; then \
@@ -168,14 +182,15 @@ all: build web assemble
 	@echo "✅ 构建树就绪: $(BUILD)/"
 
 assemble:
-	@mkdir -p $(BUILD)/configs $(BUILD)/docs $(BUILD)/deploy $(BUILD)/libs
+	@rm -rf $(BUILD)/docs && mkdir -p $(BUILD)/configs $(BUILD)/docs $(BUILD)/deploy $(BUILD)/libs
 	@sed 's#\./build/web#./web#' configs/config.json > $(BUILD)/configs/config.json
 	@cp -r deploy/. $(BUILD)/deploy/ && rm -f $(BUILD)/deploy/package-readme.md
 	@cp models/download_models.sh $(BUILD)/deploy/download_models.sh
 	@cp libs/download_libs.sh $(BUILD)/deploy/download_libs.sh
 	@cp deploy/package-readme.md $(BUILD)/README.md
-	@cp docs/README.md docs/0[0-3].*.md $(BUILD)/docs/
-	@cp -r libs/. $(BUILD)/libs/ 2>/dev/null || true
+	@cp docs/README.md docs/0[3-6].*.md $(BUILD)/docs/
+	@cp models/*.sh models/*.md $(BUILD)/models/ 2>/dev/null || true
+	@cp libs/*.sh libs/*.md $(BUILD)/libs/ 2>/dev/null || true
 	@ls $(BUILD)/web/index.html >/dev/null 2>&1 || echo ">> 提示: 未构建前端（make web）"
 
 build-all:
@@ -186,11 +201,28 @@ build-all:
 
 pack: VERSION := $(PACK_VERSION)
 pack: build-all web assemble
-	@rm -rf $(PACK)/stage && mkdir -p $(PACK)/stage/$(APP)-$(PACK_VERSION)
-	@cp -r $(BUILD)/. $(PACK)/stage/$(APP)-$(PACK_VERSION)/
-	@tar -czf $(PACK)/$(APP)-$(PACK_VERSION).tar.gz -C $(PACK)/stage $(APP)-$(PACK_VERSION)
+	@rm -rf $(PACK)/stage && mkdir -p $(PACK)/stage
+	@for p in $(PLATFORMS); do \
+	   stage="$(PACK)/stage/$(APP)-$(PACK_VERSION)-$$p"; \
+	   mkdir -p "$$stage/bin" "$$stage/libs"; \
+	   ext=''; [ "$${p%%-*}" = windows ] && ext='.exe'; \
+	   for k in server web; do \
+	     src="$(BUILD)/bin/$(APP)-$$k-$$p$$ext"; \
+	     [ -f "$$src" ] || { echo "❌ 缺少 $$src；先 make build-all（或核对 PLATFORMS）"; exit 1; }; \
+	     cp "$$src" "$$stage/bin/"; \
+	   done; \
+	   [ -d "$(BUILD)/libs/$$p" ] && cp -r "$(BUILD)/libs/$$p" "$$stage/libs/"; \
+	   if [ -d "$(BUILD)/web" ]; then cp -r "$(BUILD)/web" "$$stage/web"; \
+	     else echo "⚠️  无前端产物（make web），包内缺 web/"; fi; \
+	   cp -r $(BUILD)/configs $(BUILD)/deploy $(BUILD)/docs "$$stage/"; \
+	   if [ "$${p%%-*}" = windows ]; then rm -rf "$$stage/deploy/linux"; \
+	     else rm -rf "$$stage/deploy/windows"; fi; \
+	   [ -f $(BUILD)/README.md ] && cp $(BUILD)/README.md "$$stage/"; \
+	   [ -d $(BUILD)/models ] && cp -r $(BUILD)/models "$$stage/"; \
+	   tar -czf "$(PACK)/$(APP)-$(PACK_VERSION)-$$p.tar.gz" -C $(PACK)/stage "$(APP)-$(PACK_VERSION)-$$p"; \
+	   echo "✅ 打包: $(PACK)/$(APP)-$(PACK_VERSION)-$$p.tar.gz"; \
+	 done
 	@rm -rf $(PACK)/stage
-	@echo "✅ 部署包: $(PACK)/$(APP)-$(PACK_VERSION).tar.gz"
 
 test:
 	@CGO_ENABLED=1 $(GO) test ./...
@@ -235,7 +267,7 @@ help:
 	'' \
 	'  打包' \
 	'    make all                  后端 + 前端 → 完整构建树 build/' \
-	'    make pack [版本]          全平台部署包 → .pack/inksight-<版本>.tar.gz' \
+	'    make pack [版本]          每平台独立部署包 → .pack/inksight-<版本>-<平台>.tar.gz（PLATFORMS= 可裁剪）' \
 	'    make build-all            全平台二进制（PLATFORMS= 可裁剪）' \
 	'    make test / lint / fmt    测试 / 静态检查 / 格式化' \
 	'    make tidy / clean         整理依赖 / 清理 build/ 与 .pack/' \
@@ -243,7 +275,7 @@ help:
 	'' \
 	'  平台：os=linux|win|mac  arch=amd64|arm64（win/mac/x86_64/aarch64 自动归一）' \
 	'  版本：make inksight linux arm64 VERSION=1.1.0 / make pack 1.1.0' \
-	'  交叉编译：缺 C 工具链时用 CC=<交叉gcc> 指定'
+	'  交叉编译：CC=<编译器> 全局 / CC_<os>_<arch>=<编译器> 按平台 / USE_ZIG=1 用 zig cc 交叉（darwin 需 zig-0.11，实验性）'
 
 # 吸收位置参数（linux arm64、1.0.0 等），避免 No rule 报错
 %:

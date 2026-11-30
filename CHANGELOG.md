@@ -26,5 +26,5 @@
 - 纯 Golang 本地实现：ONNX Runtime（yalue/onnxruntime_go，v1.32.1 锁定）推理，无 Python/OpenCV/外部数据库/消息队列依赖，不调用外部命令行工具
 - 后端 Go 直接依赖 7 个、前端 4 个（vue/vue-router/vite/plugin-vue），前端产物生产环境由 Go 静态服务托管（运行时无需 Node）
 - 统一响应信封 `{code, message, payload}` 与业务错误码分段；`/v1/inksight/version` 兼作存活探针
-- Makefile 一键构建/起停（`make build`、`make start`/`make stop`）、六平台交叉编译（`make inksight [os] [arch]`）与统一部署包（`make pack <版本>`）
+- Makefile 一键构建/起停（`make build`、`make start`/`make stop`）、六平台交叉编译（`make inksight [os] [arch]`）与分平台部署包（`make pack <版本>`，每平台独立压缩包 `.pack/inksight-<版本>-<平台>.tar.gz`）
 - 文档体系 `docs/00–08` 编号系列 + 测试方案/测试报告；第三方组件与模型许可台账见 `THIRD-PARTY-NOTICES.md` 与 `models/README.md`
